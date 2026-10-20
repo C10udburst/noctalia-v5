@@ -12,6 +12,7 @@ A collection of native **Noctalia (v5+)** plugins designed for the Noctalia desk
 | [**DriftWM Windows**](#driftwm-windows) | `cloudburst/driftwm-windows` | Launcher Provider  | Window switcher and search action (`/win`) for open DriftWM windows.          |
 | [**Unicode Search**](#unicode-search)   | `cloudburst/unicode`         | Launcher Provider  | Fast Python-powered Unicode character search and clipboard picker (`/uni`).   |
 | [**Nix Launcher**](#nix-launcher)       | `cloudburst/nix`             | Launcher Provider  | Search, build, and launch Nixpkgs desktop applications (`/nix`).              |
+| [**Screen Toolkit Fork**](screen-toolkit/) | `cloudburst/screen-toolkit` | Bar Widget, Panel & Service | Unified screen tools: DriftWM window capture, region/fullscreen screenshot, OCR, QR, and recording. |
 
 ---
 
@@ -122,4 +123,5 @@ noctalia msg plugins enable cloudburst/driftwm
 noctalia msg plugins enable cloudburst/driftwm-windows
 noctalia msg plugins enable cloudburst/unicode
 noctalia msg plugins enable cloudburst/nix
+noctalia msg plugins enable cloudburst/screen-toolkit
 ```

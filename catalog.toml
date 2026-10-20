@@ -33,3 +33,12 @@ description = "Fast fuzzy search, build and launch Nix packages with desktop ent
 author = "cloudburst"
 license = "MIT"
 plugin_api = 31
+
+[[plugin]]
+id = "cloudburst/screen-toolkit"
+name = "Screen Toolkit Fork"
+version = "1.5.3"
+description = "Screen tools: color picker, OCR, QR, palette, lens, annotate, measure, and recording."
+author = "cloudburst"
+license = "MIT"
+plugin_api = 31
