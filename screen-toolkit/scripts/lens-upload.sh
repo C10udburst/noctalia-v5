@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
+# lens-upload.sh — Google Lens reverse search, no third-party uploader.
+#
 # Args:
 #   Format 1: $1=image_file
-#   Format 2: $1=gx $2=gy $3=gw $4=gh
+#   Format 2: $1=gx $2=gy $3=gw $4=gh   (grim region capture)
 #
-# Uploads an image and opens it in Google Lens.
+# Posts the image straight to Lens' own multipart upload endpoint (the same one
+# the Chrome new-tab Lens button uses) and opens the results URL it redirects
+# to. Anonymous: no account, no cookies of the user, no external host.
+#
 # Exit 1 — missing dependency (dep name written to stdout)
 # Exit 2 — bad arguments or file not found
 # Exit 3 — upload failed
+# Used by: service.luau
 
 set -euo pipefail
 
@@ -15,9 +21,8 @@ _require() {
         || { echo "$1"; exit 1; }
 }
 
-for dep in curl jq xdg-open; do
-    _require "$dep"
-done
+_require curl
+_require xdg-open
 
 CLEAN_FILE=""
 cleanup() {
@@ -30,26 +35,47 @@ trap cleanup EXIT
 if [ -f "${1:-}" ]; then
     FILE="$1"
 elif [ $# -ge 4 ]; then
-    GX="$1"; GY="$2"; GW="$3"; GH="$4"
+    _require grim
     FILE="/tmp/screen-toolkit-lens-$$.png"
     CLEAN_FILE="$FILE"
-    _require grim
     sleep 0.1
-    grim -g "${GX},${GY} ${GW}x${GH}" "$FILE" 2>/dev/null || exit 2
+    grim -g "${1},${2} ${3}x${4}" "$FILE" 2>/dev/null || exit 2
 else
     exit 2
 fi
 
-[ -n "$FILE" ] && [ -f "$FILE" ] || exit 2
+# Lens sniffs the bytes, but a matching MIME type keeps the upload path the
+# same as a browser form submit.
+case "${FILE,,}" in
+    *.jpg | *.jpeg) MIME='image/jpeg' ;;
+    *.webp) MIME='image/webp' ;;
+    *.gif) MIME='image/gif' ;;
+    *) MIME='image/png' ;;
+esac
 
-RESP=$(curl -sS -f -A 'Mozilla/5.0' --connect-timeout 20 --max-time 60 \
-  -F "files[]=@$FILE" 'https://uguu.se/upload' 2>/dev/null) || \
-RESP=$(curl -sS -A 'Mozilla/5.0' --connect-timeout 20 --max-time 60 \
-  -F "files[]=@$FILE" 'https://uguu.se/upload.php' 2>/dev/null)
+# SOCS pre-answers the EU consent interstitial; without it the upload bounces
+# through consent.google.com and the Lens result id is dropped.
+UA='Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0'
+SOCS='CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg'
 
-URL=$(printf '%s' "$RESP" | jq -r '.files[0].url // empty' 2>/dev/null)
-if [ -n "$URL" ] && [[ "$URL" == http* ]]; then
-    xdg-open "https://lens.google.com/uploadbyurl?url=$URL" >/dev/null 2>&1 &
-else
-    exit 3
-fi
+REDIR=$(curl -fsS --connect-timeout 20 --max-time 60 \
+    -A "$UA" -H "Cookie: SOCS=${SOCS}" \
+    -o /dev/null -w '%{redirect_url}' \
+    -F "encoded_image=@${FILE};type=${MIME}" \
+    "https://lens.google.com/v3/upload?hl=en&re=df&stcs=$(date +%s)000&vpw=1920&vph=1080&ep=subb" \
+    2>/dev/null) || exit 3
+
+case "$REDIR" in
+    *vsrid=*) ;;
+    *) exit 3 ;;
+esac
+
+# The redirect carries the image itself plus throwaway session ids; vsrid alone
+# is the durable handle, udm=48 is the Lens "Visual matches" view.
+REST="${REDIR#*vsrid=}"
+VSRID="${REST%%&*}"
+
+URL="https://www.google.com/search?vsrid=${VSRID}&udm=48&hl=en"
+
+printf '%s\n' "$URL"
+xdg-open "$URL" >/dev/null 2>&1 &

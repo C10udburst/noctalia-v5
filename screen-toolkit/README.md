@@ -31,7 +31,9 @@ only pixel processing and recording need external tools.
 - **`tesseract`** — OCR engine (plus your language packs, e.g. `tesseract-data-eng`)
 - **`imagemagick`** — image processing
 - **`zbar`** — QR / barcode scanning (`zbarimg`)
-- **`curl`** + **`jq`** — image uploads (uguu.se / x02.me) and Google Lens
+- **`curl`** — Google Lens upload (posted straight to `lens.google.com`) and
+  image shares (uguu.se / x02.me)
+- **`jq`** — parsing the anonymous uguu.se upload response
 - **`ffmpeg`** + **`ffprobe`** — recording / GIF conversion and thumbnail generation
 - **`bc`** — GIF duration and frame-rate calculations
 - **`stat`** — recording file size
@@ -285,7 +287,8 @@ Summary of every service command:
 - Files are written to your configured screenshot/video directories and the
   plugin's persistent data directory (state, color history). Captures in `/tmp`
   are transient.
-- Network calls: Google Lens upload (uguu.se), share uploads (uguu.se or
+- Network calls: Google Lens uploads the captured image directly to
+  `lens.google.com` (anonymous, no third-party host), share uploads (uguu.se or
   up.x02.me), and `xdg-open` for search/URL results.
 
 ## License
