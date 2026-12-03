@@ -31,12 +31,13 @@ only pixel processing and recording need external tools.
 - **`tesseract`** — OCR engine (plus your language packs, e.g. `tesseract-data-eng`)
 - **`imagemagick`** — image processing
 - **`zbar`** — QR / barcode scanning (`zbarimg`)
-- **`curl`** — Google Lens upload (posted straight to `lens.google.com`)
 - **`ffmpeg`** + **`ffprobe`** — recording / GIF conversion and thumbnail generation
 - **`bc`** — GIF duration and frame-rate calculations
 - **`stat`** — recording file size
 - **`pkill`** — stopping active recording backends
-- **`xdg-open`** — opening URLs and OCR search results
+- **`base64`** — packs a Lens capture into its upload page
+- **`xdg-open`** — opening URLs, OCR search results, and the Google Lens upload
+  page (your browser does the upload, so no `curl` is needed)
 - **`mpv`** — open recording preview in legacy mode subpanel
 - **`pactl`** — resolve the default audio source for single-source wf-recorder / wl-screenrec recording
 
@@ -277,9 +278,11 @@ Summary of every service command:
 - Files are written to your configured screenshot/video directories and the
   plugin's persistent data directory (state, color history). Captures in `/tmp`
   are transient.
-- Network calls: Google Lens uploads the captured image directly to
-  `lens.google.com` (anonymous, no third-party host); `xdg-open` then opens the
-  results URL (and any URL found by OCR).
+- Network calls: for Google Lens the script hands a local upload page to your
+  browser, which posts the image to `lens.google.com` itself (anonymous, no
+  third-party host) and lands on the results; URLs found by OCR open the same
+  way. That upload page is written to `$XDG_RUNTIME_DIR` (falling back to
+  `/tmp`) and swept by the next Lens run.
 
 ## License
 

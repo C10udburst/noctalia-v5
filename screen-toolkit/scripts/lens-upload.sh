@@ -5,13 +5,17 @@
 #   Format 1: $1=image_file
 #   Format 2: $1=gx $2=gy $3=gw $4=gh   (grim region capture)
 #
-# Posts the image straight to Lens' own multipart upload endpoint (the same one
-# the Chrome new-tab Lens button uses) and opens the results URL it redirects
-# to. Anonymous: no account, no cookies of the user, no external host.
+# Writes a throwaway page holding the image and lets the *browser* POST it to
+# Lens' own upload endpoint (the one Chromium's new-tab Lens button uses),
+# which redirects straight to the results. The upload has to happen inside the
+# browser: an id fetched by curl belongs to curl's session, and opening it in
+# another session just gets "this visual search has expired".
+#
+# No login, no cookies handed around, no external host. Prints the page path.
 #
 # Exit 1 — missing dependency (dep name written to stdout)
 # Exit 2 — bad arguments or file not found
-# Exit 3 — upload failed
+# Exit 3 — could not write the upload page
 # Used by: service.luau
 
 set -euo pipefail
@@ -21,13 +25,23 @@ _require() {
         || { echo "$1"; exit 1; }
 }
 
-_require curl
+_require base64
 _require xdg-open
 
+PAGE_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+[ -d "$PAGE_DIR" ] && [ -w "$PAGE_DIR" ] || PAGE_DIR=/tmp
+# Leftovers from earlier runs hold base64 screenshots; the browser has already
+# read them by the time this script runs again, so drop them all.
+rm -f "$PAGE_DIR"/screen-toolkit-lens-*.html 2>/dev/null || true
+
 CLEAN_FILE=""
+CLEAN_PAGE=""
 cleanup() {
     if [ -n "$CLEAN_FILE" ]; then
         rm -f "$CLEAN_FILE"
+    fi
+    if [ -n "$CLEAN_PAGE" ]; then
+        rm -f "$CLEAN_PAGE"
     fi
 }
 trap cleanup EXIT
@@ -44,38 +58,35 @@ else
     exit 2
 fi
 
-# Lens sniffs the bytes, but a matching MIME type keeps the upload path the
-# same as a browser form submit.
 case "${FILE,,}" in
-    *.jpg | *.jpeg) MIME='image/jpeg' ;;
-    *.webp) MIME='image/webp' ;;
-    *.gif) MIME='image/gif' ;;
-    *) MIME='image/png' ;;
+    *.jpg | *.jpeg) MIME='image/jpeg' NAME='capture.jpg' ;;
+    *.webp) MIME='image/webp' NAME='capture.webp' ;;
+    *.gif) MIME='image/gif' NAME='capture.gif' ;;
+    *) MIME='image/png' NAME='capture.png' ;;
 esac
 
-# SOCS pre-answers the EU consent interstitial; without it the upload bounces
-# through consent.google.com and the Lens result id is dropped.
-UA='Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0'
-SOCS='CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg'
+B64=$(base64 -w0 "$FILE" 2>/dev/null || base64 "$FILE" | tr -d '\n')
+[ -n "$B64" ] || exit 3
 
-REDIR=$(curl -fsS --connect-timeout 20 --max-time 60 \
-    -A "$UA" -H "Cookie: SOCS=${SOCS}" \
-    -o /dev/null -w '%{redirect_url}' \
-    -F "encoded_image=@${FILE};type=${MIME}" \
-    "https://lens.google.com/v3/upload?hl=en&re=df&stcs=$(date +%s)000&vpw=1920&vph=1080&ep=subb" \
-    2>/dev/null) || exit 3
+# Chrome's own params: entrypoint cntpubb, rendering env df, surface 4.
+PAGE=$(mktemp "$PAGE_DIR/screen-toolkit-lens-XXXXXX.html") || exit 3
+CLEAN_PAGE="$PAGE"
+cat >"$PAGE" <<EOF
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Google Lens</title></head>
+<body style="margin:0">
+<form id="f" method="POST" enctype="multipart/form-data" action="https://lens.google.com/v3/upload?ep=cntpubb&amp;hl=en&amp;st=$(date +%s)000&amp;re=df&amp;s=4"></form>
+<script>
+var b=atob("$B64"),a=new Uint8Array(b.length);
+for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);
+var d=new DataTransfer();d.items.add(new File([a],"$NAME",{type:"$MIME"}));
+var inp=document.createElement("input");inp.type="file";inp.name="encoded_image";inp.files=d.files;
+document.getElementById("f").appendChild(inp);document.getElementById("f").submit();
+</script></body></html>
+EOF
+chmod 600 "$PAGE"
 
-case "$REDIR" in
-    *vsrid=*) ;;
-    *) exit 3 ;;
-esac
-
-# The redirect carries the image itself plus throwaway session ids; vsrid alone
-# is the durable handle, udm=48 is the Lens "Visual matches" view.
-REST="${REDIR#*vsrid=}"
-VSRID="${REST%%&*}"
-
-URL="https://www.google.com/search?vsrid=${VSRID}&udm=48&hl=en"
-
-printf '%s\n' "$URL"
-xdg-open "$URL" >/dev/null 2>&1 &
+# The page has to outlive this script so the browser can read it; the next run
+# sweeps whatever is left over.
+CLEAN_PAGE=""
+printf 'file://%s\n' "$PAGE"
+xdg-open "file://$PAGE" >/dev/null 2>&1 &
