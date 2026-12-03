@@ -1,8 +1,8 @@
 # Screen Toolkit
 
 A Noctalia v5 plugin for color picking, OCR, QR/barcode scanning, palette
-extraction, Google Lens search, annotation, pixel measuring, screen recording,
-and image sharing.
+extraction, Google Lens search, annotation, pixel measuring and screen
+recording.
 
 ## Attribution
 
@@ -31,14 +31,12 @@ only pixel processing and recording need external tools.
 - **`tesseract`** — OCR engine (plus your language packs, e.g. `tesseract-data-eng`)
 - **`imagemagick`** — image processing
 - **`zbar`** — QR / barcode scanning (`zbarimg`)
-- **`curl`** — Google Lens upload (posted straight to `lens.google.com`) and
-  image shares (uguu.se / x02.me)
-- **`jq`** — parsing the anonymous uguu.se upload response
+- **`curl`** — Google Lens upload (posted straight to `lens.google.com`)
 - **`ffmpeg`** + **`ffprobe`** — recording / GIF conversion and thumbnail generation
 - **`bc`** — GIF duration and frame-rate calculations
 - **`stat`** — recording file size
 - **`pkill`** — stopping active recording backends
-- **`xdg-open`** — opening URLs, OCR search results, and shared-link targets
+- **`xdg-open`** — opening URLs and OCR search results
 - **`mpv`** — open recording preview in legacy mode subpanel
 - **`pactl`** — resolve the default audio source for single-source wf-recorder / wl-screenrec recording
 
@@ -142,13 +140,11 @@ depends on the compositor.
 - **Measure** reports the region's pixel size and copies it to the clipboard.
 - **OCR** extracts text and copies it to the clipboard. The result includes the
   capture preview and an editable multiline text area, so you can correct, trim,
-  or extend the OCR output before copying, searching, translating, or sharing
-  it. Detected URLs can be opened directly and detected email addresses can
+  or extend the OCR output before copying, searching, or translating it.
+  Detected URLs can be opened directly and detected email addresses can
   open a mail composer.
 - **QR** decodes a code and copies the text to the clipboard.
 - **Palette** copies the extracted hex colors (one per line) to the clipboard.
-- **Share** uploads the current capture and copies the link (uguu.se by default,
-  or up.x02.me with an API key).
 
 Results are delivered to the clipboard with a notification — the panel itself
 only holds the tools. Results persist across restarts in the plugin's data
@@ -168,9 +164,6 @@ All settings live in Settings → Plugins (gear on the plugin's row).
 | `filename-format` | `string` | `%Y-%m-%d_%H-%M-%S` | Filename template; the extension is added automatically. |
 | `selected-ocr-lang` | `string` | `eng` | Tesseract language code; combine with `+` (e.g. `eng+fra`). |
 | `search-engine-url` | `string` | *(Google)* | Search URL prefix, or a URL containing `{text}`. The OCR text is URL-encoded. |
-| `x02-api-key` | `string` | *(empty)* | up.x02.me key for longer-lived, larger uploads. |
-| `x02-expiry` | `select` | `7d` | Link lifetime when an x02 key is set: `1h`, `1d`, `7d`, `30d`, or `permanent`. |
-| `share-skip-popover` | `bool` | `false` | Compatibility setting retained from v4. The v5 result panel copies share links directly. |
 | `record-audio-out` | `bool` | `false` | Record the desktop's audio output. |
 | `record-audio-in` | `bool` | `false` | Record the default microphone. |
 | `hide-cursor` | `bool` | `true` | Exclude the cursor from recordings. Screenshots follow the shell's screenshot cursor setting. |
@@ -219,8 +212,6 @@ Commands that take a payload:
 noctalia msg plugin cloudburst/screen-toolkit:service all ocrTranslate en
 # Search the current OCR text (or a payload.text) with the configured engine
 noctalia msg plugin cloudburst/screen-toolkit:service all ocrSearch
-# Share a file on disk (absolute path payload)
-noctalia msg plugin cloudburst/screen-toolkit:service all share /path/to/image.png
 # Save the finished recording (payload format: "gif" or "mp4")
 noctalia msg plugin cloudburst/screen-toolkit:service all recordSave mp4
 # Show or hide the cursor in captures (payload: "true" or "false")
@@ -251,7 +242,6 @@ Summary of every service command:
 | `recordDiscard` | — | Discard the finished recording |
 | `ocrSearch` | optional `{text}` | Search OCR text with the configured engine |
 | `ocrTranslate` | language code | Translate OCR text |
-| `share` | file path | Upload a file and copy the link |
 | `clearResult` | — | Clear the current result panel state |
 | `clearHistory` | — | Clear the color history |
 | `setCursorHidden` | \"true\" / \"false\" | Exclude/include the cursor in recordings |
@@ -288,8 +278,8 @@ Summary of every service command:
   plugin's persistent data directory (state, color history). Captures in `/tmp`
   are transient.
 - Network calls: Google Lens uploads the captured image directly to
-  `lens.google.com` (anonymous, no third-party host), share uploads (uguu.se or
-  up.x02.me), and `xdg-open` for search/URL results.
+  `lens.google.com` (anonymous, no third-party host); `xdg-open` then opens the
+  results URL (and any URL found by OCR).
 
 ## License
 

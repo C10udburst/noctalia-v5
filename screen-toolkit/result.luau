@@ -3,7 +3,7 @@
 --
 -- A separate panel the [[service]] opens when a capture tool finishes. It
 -- renders the result (color / OCR / QR / palette) at a comfortable size, with
--- copy / search / translate / share actions. It is a thin client: it reads the
+-- copy / search / translate actions. It is a thin client: it reads the
 -- published state and dispatches actions through the "command" channel.
 
 local panelOpen = false
@@ -20,7 +20,6 @@ local ocrEditText = type(ocrResult) == "table" and ocrResult.text or ""
 local translateResult = noctalia.state.get("translateResult")
 local qrResult = noctalia.state.get("qrResult")
 local paletteColors = noctalia.state.get("paletteColors") or {}
-local paletteCapture = noctalia.state.get("paletteCapture")
 local ocrTab = "original"
 local selectedTranslateLang = "ar"
 local translateLanguages = {
@@ -149,7 +148,6 @@ local function refresh()
   translateResult = noctalia.state.get("translateResult")
   qrResult = noctalia.state.get("qrResult")
   paletteColors = noctalia.state.get("paletteColors") or {}
-  paletteCapture = noctalia.state.get("paletteCapture")
 end
 
 -- ── Header ─────────────────────────────────────────────────────────────────
@@ -323,7 +321,6 @@ local function renderColor()
       actionButton("copy", tr("panel.copy_all"), function()
         copyText(string.format("%s\n%s\n%s\n%s", c.hex, c.rgb, c.hsl, c.hsv))
       end),
-      actionButton("share", tr("panel.share"), function() send("share", c.capturePath) end),
     }),
     ui.separator({ spacing = 4 }),
     colorFormatRow("HEX", c.hex),
@@ -440,7 +437,6 @@ local function renderOcr()
     table.insert(controls, ui.button({ glyph = "mail", variant = "ghost", controlSize = "sm", tooltip = tr("panel.compose_mail"), onClick = function() noctalia.runAsync({ "xdg-open", "mailto:" .. email }) end }))
   end
   table.insert(controls, ui.button({ glyph = "search", variant = "ghost", controlSize = "sm", tooltip = tr("panel.search_text"), onClick = function() send("ocrSearch", { text = ocrEditText }) end }))
-  table.insert(controls, ui.button({ glyph = "share", variant = "ghost", controlSize = "sm", tooltip = tr("panel.share"), onClick = function() send("share", ocrResult.capturePath) end }))
   table.insert(controls, ui.spacer({ flexGrow = 1 }))
   table.insert(controls, ui.select({
     options = langOptions,
@@ -474,7 +470,6 @@ local function renderQr()
       noctalia.runAsync({ "xdg-open", text })
     end))
   end
-  table.insert(buttons, actionButton("share", tr("panel.share"), function() send("share", qrResult.capturePath) end))
   return ui.column({ flexGrow = 1, gap = 8 }, {
     ui.row({ gap = 6 }, buttons),
     ui.scroll({ flexGrow = 1, gap = 8 }, {
@@ -515,9 +510,6 @@ local function renderPalette()
         local buf = {}
         for i, hex in ipairs(paletteColors) do buf[#buf + 1] = `--palette-{i}: {hex};` end
         copyText(table.concat(buf, "\n"))
-      end),
-      actionButton("share", tr("panel.share"), function()
-        if paletteCapture and paletteCapture ~= "" then send("share", paletteCapture) end
       end),
     }),
     ui.row({ gap = 6 }, tiles),
@@ -584,4 +576,3 @@ noctalia.state.watch("translateResult", function(v)
 end)
 noctalia.state.watch("qrResult", function(v) qrResult = v; if panelOpen then render() end end)
 noctalia.state.watch("paletteColors", function(v) paletteColors = v or {}; if panelOpen then render() end end)
-noctalia.state.watch("paletteCapture", function(v) paletteCapture = v; if panelOpen then render() end end)

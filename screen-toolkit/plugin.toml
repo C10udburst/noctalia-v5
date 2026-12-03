@@ -119,34 +119,6 @@ description_key = "settings.search_engine_url.description"
 default = ""
 
 [[setting]]
-key = "x02-api-key"
-type = "string"
-label_key = "settings.x02_api_key.label"
-description_key = "settings.x02_api_key.description"
-default = ""
-
-[[setting]]
-key = "x02-expiry"
-type = "select"
-label_key = "settings.x02_expiry.label"
-description_key = "settings.x02_expiry.description"
-default = "7d"
-options = [
-  { value = "1h", label_key = "settings.x02_expiry.options.1h" },
-  { value = "1d", label_key = "settings.x02_expiry.options.1d" },
-  { value = "7d", label_key = "settings.x02_expiry.options.7d" },
-  { value = "30d", label_key = "settings.x02_expiry.options.30d" },
-  { value = "permanent", label_key = "settings.x02_expiry.options.permanent" },
-]
-
-[[setting]]
-key = "share-skip-popover"
-type = "bool"
-label_key = "settings.share_skip_popover.label"
-description_key = "settings.share_skip_popover.description"
-default = false
-
-[[setting]]
 key = "record-audio-out"
 type = "bool"
 label_key = "settings.record_audio_out.label"

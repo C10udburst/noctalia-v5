@@ -30,7 +30,6 @@ local SCRIPT_CAPTURE_NIRI = noctalia.pluginDir() .. "/scripts/capture-niri.sh"
 local SCRIPT_OCR = noctalia.pluginDir() .. "/scripts/ocr.sh"
 local SCRIPT_LENS = noctalia.pluginDir() .. "/scripts/lens-upload.sh"
 local SCRIPT_RECORD = noctalia.pluginDir() .. "/scripts/record.sh"
-local SCRIPT_SHARE = noctalia.pluginDir() .. "/scripts/share-upload.sh"
 local SCRIPT_PICKER = noctalia.pluginDir() .. "/scripts/color-picker.sh"
 
 local COLOR_PNG = "/tmp/screen-toolkit-colorpicker.png"
@@ -304,7 +303,6 @@ local function loadState()
       if d.ocrResult then publish("ocrResult", d.ocrResult) end
       if d.qrResult then publish("qrResult", d.qrResult) end
       if d.paletteColors then publish("paletteColors", d.paletteColors) end
-      if d.paletteCapture then publish("paletteCapture", d.paletteCapture) end
     end
   end
   local hraw = noctalia.readFile(HISTORY_FILE)
@@ -321,7 +319,6 @@ local function saveResults()
     ocrResult = noctalia.state.get("ocrResult"),
     qrResult = noctalia.state.get("qrResult"),
     paletteColors = noctalia.state.get("paletteColors"),
-    paletteCapture = noctalia.state.get("paletteCapture"),
   }
   local enc = noctalia.json.encode(d)
   if enc then noctalia.writeFile(RESULTS_FILE, enc) end
@@ -537,7 +534,6 @@ local function runPalette()
       end
       noctalia.copyToClipboard(table.concat(out, "\n"), "text/plain;charset=utf-8")
       publish("paletteColors", out)
-      publish("paletteCapture", path)
       publish("activeTool", "palette")
       saveResults()
       noctalia.togglePanel(RESULT_PANEL_ID)
@@ -1031,43 +1027,6 @@ local function discardPendingRecording()
   recordDiscard()
 end
 
-local SHARE_EXIT_KEYS = {
-  [1] = "messages.share_bad_args",
-  [2] = "messages.share_file_not_found",
-  [3] = "messages.share_missing_dep",
-  [4] = "messages.share_request_failed",
-  [5] = "messages.share_invalid_response",
-  [6] = "messages.share_file_too_large",
-}
-
--- ── Sharing ────────────────────────────────────────────────────────────────
-
-local function shareFile(file)
-  if file == nil or file == "" then
-    noctalia.notifyError(noctalia.tr("messages.share_bad_args"))
-    return
-  end
-  local apiKey = cfg("x02-api-key") or ""
-  local expiry = cfg("x02-expiry") or "7d"
-  noctalia.runAsync(
-    { SCRIPT_SHARE, file, apiKey, expiry },
-    function(res)
-      if res.exitCode ~= 0 then
-        local msg = SHARE_EXIT_KEYS[res.exitCode]
-        noctalia.notifyError(if msg then noctalia.tr(msg) else noctalia.tr("messages.share_unknown_error"))
-        return
-      end
-      local url = trim(res.stdout or "")
-      if url == "" then
-        noctalia.notifyError(noctalia.tr("messages.share_invalid_response"))
-        return
-      end
-      noctalia.copyToClipboard(url, "text/plain;charset=utf-8")
-      noctalia.notify(noctalia.tr("panel.share_url"), url)
-    end
-  )
-end
-
 -- ── Result housekeeping ────────────────────────────────────────────────────
 
 local function clearResult()
@@ -1077,7 +1036,6 @@ local function clearResult()
   publish("translateResult", nil)
   publish("qrResult", nil)
   publish("paletteColors", nil)
-  publish("paletteCapture", nil)
   publish("annotateResult", nil)
   saveResults()
 end
@@ -1120,7 +1078,7 @@ local HANDLERS = {
   recordStop = recordStop,
   recordSave = function(payload) finalizeRecord((type(payload) == "table" and payload.format or nil) or recordFormat, false) end,
   recordCopy = function() finalizeRecord(recordFormat, true) end, recordDiscard = recordDiscard,
-  ocrSearch = ocrSearch, ocrTranslate = ocrTranslate, share = shareFile, clearResult = clearResult, clearHistory = clearHistory, setCursorHidden = setCursorHidden,
+  ocrSearch = ocrSearch, ocrTranslate = ocrTranslate, clearResult = clearResult, clearHistory = clearHistory, setCursorHidden = setCursorHidden,
   setAudioOut = function(payload) overrideAudioOut = (type(payload) == "table" and payload.value or payload) == true end,
   setAudioIn = function(payload) overrideAudioIn = (type(payload) == "table" and payload.value or payload) == true end,
   toggle = function()
