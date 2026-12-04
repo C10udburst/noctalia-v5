@@ -22,8 +22,9 @@ A clickable bar widget plus a panel whose map is a live [`ui.pixelStream`](drift
 infinite canvas: a stdlib-Python companion paints RGBA frames and the shell displays them, so the map is
 realtime and cannot go stale behind an image cache.
 
+
 <div align="center">
-<img width="687" height="552" alt="image" src="https://github.com/user-attachments/assets/6b488911-1979-42e6-b66e-863763ff15b5" />
+<img width="687" height="552" alt="image" src="https://github.com/user-attachments/assets/c1ec59eb-f038-4cb6-9c1d-72240d9827bc" />
 </div>
 
 ### Features
