@@ -6,7 +6,7 @@ rectangles with their app icon centred inside, bookmark diamonds, the dashed
 viewport frame with corner brackets.
 
 No text anywhere: at minimap scale icons and geometry read better, and it keeps
-the companion free of any font or imaging dependency.
+the companion free of any font dependency.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import os
 from .canvas import Canvas
 from .icons import IconStore
 from .palette import Palette
+from .raster import Rasterizer
 from .units import MAX_DIM, MAX_PIXELS, clamp, grid_step, mix, rgba32
 from . import view as view_lib
 
@@ -35,7 +36,8 @@ class Painter:
         self.w = clamp(int(args.width), 64, MAX_DIM)
         self.h = clamp(int(args.height), 64, MAX_DIM)
         self.palette = Palette(args.palette)
-        self.icons = IconStore(args.icons) if args.icons else None
+        self.icons = (IconStore(args.icons, rasterizer=Rasterizer(args.icon_cache))
+                      if args.icons else None)
         self.view = None
         self.animating = False
         self.input_mtime = 0

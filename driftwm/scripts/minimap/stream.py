@@ -59,6 +59,10 @@ class Stream:
         self.args = args
         self.store = store
         self.painter = painter
+        # A rasterisation finishing in the worker thread is a new icon: poke the
+        # loop instead of letting it sleep out its idle timeout waiting for one.
+        if painter.icons is not None:
+            painter.icons.raster.notifier = self.wake
         self.socket_inode = None
         self.wake_read, self.wake_write = os.pipe()
         # Both ends non-blocking: a drained read must not park the frame loop,

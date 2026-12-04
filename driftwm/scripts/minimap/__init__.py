@@ -8,6 +8,7 @@ Modules:
     units    - colour/geometry helpers shared by everything
     canvas   - the RGBA surface and its span primitives
     png      - stdlib PNG reader
+    raster   - svg and other non-png icons, made into png off-thread
     icons    - icon decoding and pre-composited sprites
     palette  - theme roles pushed by the panel
     state    - DriftWM snapshot, subscribe stream, state-file fallback
@@ -16,4 +17,6 @@ Modules:
     stream   - the Noctalia pixel-stream protocol
 """
 
-__all__ = ["canvas", "icons", "palette", "painter", "png", "state", "stream", "units", "view"]
+__all__ = [
+    "canvas", "icons", "palette", "painter", "png", "raster", "state", "stream", "units", "view",
+]

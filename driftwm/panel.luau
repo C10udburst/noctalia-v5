@@ -12,9 +12,11 @@ local driftwm = require("./driftwm.luau")
 
 -- Map box in logical px, and the frame the companion paints for it. Painting at
 -- 2x keeps icons crisp on a scaled output, and matching aspect ratios mean a
--- pointer position maps linearly with no letterbox maths.
-local MAP_W = 580
-local MAP_H = 420
+-- pointer position maps linearly with no letterbox maths. The map is what sets
+-- the panel width (manifest `width` = MAP_W + 2 * the 12 px padding below), so
+-- there is one width in this plugin and no gutter beside the image.
+local MAP_W = 740
+local MAP_H = 480
 local FRAME_W = MAP_W * 2
 local FRAME_H = MAP_H * 2
 local ICON_PX = 96

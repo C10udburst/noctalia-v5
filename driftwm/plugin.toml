@@ -1,6 +1,6 @@
 id = "cloudburst/driftwm"
 name = "DriftWM Minimap"
-version = "2.1.0"
+version = "2.2.0"
 description = "DriftWM infinite canvas viewport widget and live pixel-stream minimap panel for Noctalia"
 author = "cloudburst"
 license = "MIT"
@@ -16,11 +16,12 @@ entry = "widget.luau"
 id = "minimap"
 name = "DriftWM Minimap Panel"
 entry = "panel.luau"
-# 580 map + 12 padding each side; height tracks the tree so there is no dead
-# space under the map (panel-content-height, plugin_api 42).
-width = 604
+# 740 map + 12 padding each side; height tracks the tree so there is no dead
+# space under the map (panel-content-height, plugin_api 42). max_height is the
+# header + toolbar + map + padding, which is all this tree can ever be.
+width = 764
 height = "content"
-max_height = 520
+max_height = 600
 placement = "attached"
 open_near_click = false
 dismiss_on_outside_click = true

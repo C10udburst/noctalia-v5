@@ -24,6 +24,7 @@ import os
 import signal
 import sys
 import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -37,11 +38,14 @@ from minimap.units import DEFAULT_STATE_FILE, MAX_DIM, clamp, write_json_atomic 
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--socket", required=True, help="SOCK_SEQPACKET path Noctalia connects to")
-    ap.add_argument("--width", type=int, default=1160)
-    ap.add_argument("--height", type=int, default=840)
+    ap.add_argument("--width", type=int, default=1480)
+    ap.add_argument("--height", type=int, default=960)
     ap.add_argument("--palette", help="JSON file of palette roles written by the panel")
     ap.add_argument("--input", help="JSON file with hover/drag/frame state from the panel")
-    ap.add_argument("--icons", help="JSON file mapping app ids to png icon files")
+    ap.add_argument("--icons",
+                    help="JSON file mapping app ids to icon files, png or svg to rasterise")
+    ap.add_argument("--icon-cache",
+                    help="cache dir for rasterised icons ($XDG_CACHE_HOME/driftwm-minimap/icons)")
     ap.add_argument("--view-out", help="JSON file publishing the world<->frame transform")
     ap.add_argument("--pidfile", help="write our pid here so the panel can stop us")
     ap.add_argument("--heartbeat", help="rewritten while alive, so the panel spots a dead companion")
@@ -63,6 +67,15 @@ def dump_frame(args):
     for _ in range(20):  # let the icon decoder settle
         if not painter.pump_icons():
             break
+    # SVG icons arrive from the raster worker whenever it gets there, so a
+    # one-shot frame waits for them (bounded) rather than shipping them missing.
+    deadline = time.monotonic() + 8.0
+    icons = painter.icons
+    while (icons is not None and (icons.rasterizing or icons.raster.pending())
+           and time.monotonic() < deadline):
+        painter.pump_icons()
+        time.sleep(0.05)
+    painter.pump_icons()
     data, rect = painter.render(snap)
     with open(args.dump, "wb") as handle:
         handle.write(data)
@@ -122,6 +135,8 @@ def main(argv=None):
         stream.run()
     finally:
         store._stop_sub()  # noqa: SLF001
+        if painter.icons is not None:
+            painter.icons.raster.stop()
         drop_our_pidfile(args)
     return 0
 

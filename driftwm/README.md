@@ -20,6 +20,7 @@ driftwm/
         ├── units.py            colours, grid steps, atomic JSON publish
         ├── canvas.py           RGBA surface: spans, rounded rects, dashed rects, diamonds
         ├── png.py              stdlib PNG reader
+        ├── raster.py           svg (and any other non-png) icon to png, off-thread
         ├── icons.py            icon decoding and pre-composited sprites
         ├── palette.py          theme roles pushed by the panel
         ├── state.py            DriftWM snapshot, subscribe stream, state-file fallback
@@ -31,14 +32,16 @@ driftwm/
 ## What the map shows
 
 Geometry and icons only — no text anywhere in the image. At map scale icons read faster than labels, and it
-keeps the companion free of any font or imaging dependency. Everything the panel needs in words (camera,
-zoom, window list, bookmark chips, hints) is real Noctalia UI next to the map.
+keeps the companion free of any font dependency. Everything the panel needs in words — camera, zoom, status —
+is real Noctalia UI next to the map.
 
 - gridded background, brighter inside the region you are looking at, with the origin axes as a fixed landmark;
 - one rectangle per canvas window, dimmed when it falls outside your viewport, thick-bordered when focused,
   flat when suspended;
 - the app icon centred in each window — **one consistent size for every window**, scaled down only when the
   rectangle cannot hold it, and replaced by a title-bar divider when the window is too small for either;
+- icons in whatever the theme ships: PNG is decoded in-process, and an SVG (all of KDE, most of GNOME) goes
+  through `raster.py` — one worker thread, one converter subprocess, one cached PNG per icon.
 - bookmark diamonds and the dashed viewport frame with corner brackets.
 
 There is no pointer marker in the image. Drawing one meant forwarding every motion event through a file write
@@ -65,10 +68,12 @@ The companion is event-driven end to end:
   animation is running? The loop sleeps through its whole 1 s timeout: measured against a compositor
   re-announcing the same state at 60 Hz, 3 seconds with a connected client cost 20 ms of CPU and 0 frames.
 - Theme changes arrive by file mtime; icon decodes are budgeted to a couple per loop, so a new app appearing
-  never stalls a repaint. `input.json` carries only the frame size and whether the pointer is holding the
-  canvas, and re-reading it is deliberately *not* a reason to paint: an identical frame is never pushed.
+  never stalls a repaint. Vector icons are rasterised on their own thread and finish with a poke of the same
+  self-pipe, so waiting ~300 ms for a raster never holds a frame. `input.json` carries only the frame size and
+  whether the pointer is holding the canvas, and re-reading it is deliberately *not* a reason to paint: an
+  identical frame is never pushed.
 - Repaints are capped at 30 fps. A pan makes DriftWM emit a snapshot per rendered frame, and painting a
-  1160x840 frame costs ~12 ms — uncapped that is a core spent on a small overview. Measured while faking a
+  1480x960 frame costs ~10 ms — uncapped that is a core spent on a small overview. Measured while faking a
   60 Hz pan: 23 fps of frames, 28% of one core; with a static canvas, 0 frames and ~7 ms/s.
 - When no client is attached the companion closes its subscribe child (the compositor stops serialising
   snapshots for nobody), slows to a crawl, reopens the stream when a client returns, and exits after
@@ -101,6 +106,11 @@ mapping a click, so aiming stays correct while the view eases and needs no dupli
   v5.4.0, so this costs no compatibility.
 - `driftwm` on `PATH` (state, subscribe, camera, actions, bookmarks).
 - `python3` ≥ 3.9 on `PATH`. The companion is standard library only — no Pillow, no NumPy, no pip installs.
+- **Optional**, for themes that ship SVG icons (KDE's Breeze, hicolor's `scalable/`): one of `rsvg-convert`,
+  `magick`/`convert` or `inkscape` on `PATH`, tried in that order. Without one, only bitmap icons are drawn
+  and the rest keep their title-bar divider. A raster costs 70 ms with `rsvg-convert`, ~300 ms with
+  ImageMagick, ~1 s with Inkscape, and is paid once per icon: the PNG is kept at
+  `$XDG_CACHE_HOME/driftwm-minimap/icons` keyed by source path, mtime and size.
 
 ## Files it exchanges
 
@@ -115,6 +125,9 @@ both sides asynchronous and restart-safe:
 | `icons.json` | panel → companion | `app_id` → icon file, resolved with `noctalia.appIconPath` |
 | `view.json` | companion → panel | world transform plus the window and bookmark inventory |
 | `minimap.pid`, `minimap.alive` | companion | pidfile and a heartbeat the panel uses to spot a dead companion |
+
+Rasterised icons are the one thing the companion writes outside that directory: PNGs go to
+`$XDG_CACHE_HOME/driftwm-minimap/icons` (override with `--icon-cache`).
 
 Frames live in sealed memfds passed over the socket with `SCM_RIGHTS`, so pixel data never crosses the
 shell's plugin script. A companion from an earlier session notices it lost its socket inode and retires
@@ -134,7 +147,8 @@ The companion starts when the panel opens and stops when it closes.
 
 ```bash
 python3 scripts/minimap_stream.py --socket /tmp/m.sock --state-file "$XDG_RUNTIME_DIR/driftwm/state" \
-    --no-subscribe --width 1160 --height 840 --icons icons.json --dump /tmp/frame.rgba
+    --no-subscribe --width 1480 --height 960 --icons icons.json --dump /tmp/frame.rgba
+magick -depth 8 -size 1480x960 rgba:/tmp/frame.rgba /tmp/frame.png
 ```
 
 Writes one raw RGBA8888 frame and a `view.json` next to it, including a `contains_every_window` assertion.
@@ -150,15 +164,17 @@ dependencies = ["driftwm", "python3"]
 
 [[panel]]
 id = "minimap"
-width = 604          # 580 map + padding
+width = 764          # 740 map + padding
 height = "content"   # no dead space under the map
-max_height = 520
+max_height = 600
 ```
 
 ## Known limits
 
-- Icons are composited from PNG files. If `noctalia.appIconPath()` resolves an SVG or nothing at all, that
-  window falls back to the title-bar divider.
+- An SVG icon needs a converter on `PATH` (see Requirements); if `noctalia.appIconPath()` resolves nothing at
+  all, or resolves a format none of the installed converters can read, that window falls back to the
+  title-bar divider.
+- A vector icon that has never been rasterised appears ~0.1–1 s after the window does, once per icon ever.
 - Screen-space windows (fullscreen, pinned to a monitor) are not canvas objects and are deliberately not drawn.
 
 ## License

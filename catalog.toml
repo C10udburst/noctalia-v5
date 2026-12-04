@@ -1,7 +1,7 @@
 [[plugin]]
 id = "cloudburst/driftwm"
 name = "DriftWM Minimap"
-version = "2.1.0"
+version = "2.2.0"
 description = "DriftWM infinite canvas viewport widget and live pixel-stream minimap panel for Noctalia"
 author = "cloudburst"
 license = "MIT"

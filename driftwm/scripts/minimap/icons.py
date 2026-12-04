@@ -3,6 +3,11 @@
 Decoding and resampling are the expensive parts, so both are cached and a frame
 only decodes a couple of new icons. Sprites are flattened over the solid colour
 they will be drawn on, which turns per-frame drawing into a per-row memcpy.
+
+Icon themes are not all bitmaps - KDE ships SVG and nothing else - so a source
+that is not a PNG is handed to `raster.py`, whose worker thread makes a PNG in
+the background and whose on-disk cache keeps that wait a once-per-icon cost.
+With no rasteriser installed the window is drawn bare, as it always was.
 """
 
 from __future__ import annotations
@@ -10,9 +15,16 @@ from __future__ import annotations
 import json
 import math
 import os
+import struct
+import zlib
 
-from .png import decode_png
+from .png import PNG_MAGIC, decode_png
+from .raster import Rasterizer
 from .units import MAX_SPRITE, clamp
+
+# Icons are small; a source bigger than this is a mistake or a bomb, not an icon.
+READ_LIMIT = 6_000_000
+
 
 class IconStore:
     """app_id -> icon file from the panel, decoded and composited on demand.
@@ -23,13 +35,15 @@ class IconStore:
     drawing into a per-row memcpy.
     """
 
-    def __init__(self, path, budget=2):
+    def __init__(self, path, budget=2, rasterizer=None):
         self.path = path
         self.mtime = 0
         self.sources = {}
         self.decoded = {}
         self.sprites = {}
+        self.rasterizing = set()
         self.budget = budget
+        self.raster = rasterizer if rasterizer is not None else Rasterizer()
         self.refresh()
 
     def refresh(self):
@@ -55,38 +69,70 @@ class IconStore:
         self.sources = sources
         self.decoded.clear()
         self.sprites.clear()
+        self.rasterizing.clear()
         return True
 
-    def _decode(self, app_id):
-        if app_id in self.decoded:
-            return self.decoded[app_id]
-        path = self.sources.get(app_id)
-        if not path:
-            return None
+    # ── decoding ──────────────────────────────────────────────────────────
+    def _publish(self, app_id, icon):
+        """Record a decode result and drop sprites built without it."""
+        self.decoded[app_id] = icon
+        if icon is not None:
+            for key in [key for key in self.sprites if key[0] == app_id]:
+                del self.sprites[key]
+
+    def _read(self, path):
         try:
             with open(path, "rb") as handle:
-                icon = decode_png(handle.read(6_000_000))
-        except (OSError, ValueError, MemoryError):
-            self.decoded[app_id] = None
+                return handle.read(READ_LIMIT)
+        except OSError:
             return None
-        self.decoded[app_id] = icon
-        return icon
+
+    def _decode_png(self, data):
+        try:
+            return decode_png(data)
+        except (ValueError, zlib.error, struct.error, MemoryError):
+            return None
 
     def pump(self):
-        """Decode a few pending icons; True when something new landed."""
-        done = 0
-        for app_id in self.sources:
-            if app_id in self.decoded:
+        """Finish rasters that landed and decode a few pending icons.
+
+        True when something new is drawable, so the frame loop knows to repaint.
+        """
+        ready = self.raster.take_ready()
+        for source, png_path in ready:
+            icon = self._decode_png(self._read(png_path)) if png_path else None
+            for app_id, mapped in list(self.sources.items()):
+                if mapped != source:
+                    continue
+                self.rasterizing.discard(app_id)
+                self._publish(app_id, icon)
+
+        decoded = 0
+        for app_id, source in list(self.sources.items()):
+            if app_id in self.decoded or app_id in self.rasterizing:
                 continue
-            self._decode(app_id)
-            done += 1
-            if done >= self.budget:
+            data = self._read(source)
+            if data is None or len(data) < 16:
+                self._publish(app_id, None)
+            elif not data.startswith(PNG_MAGIC):
+                # Vector (or some other bitmap the painter cannot read): let the
+                # worker thread make it a PNG and answer on the next pump.
+                if self.raster.available():
+                    self.rasterizing.add(app_id)
+                    self.raster.request(source)
+                else:
+                    self._publish(app_id, None)
+                continue
+            else:
+                self._publish(app_id, self._decode_png(data))
+            decoded += 1
+            if decoded >= self.budget:
                 break
-        return done > 0
+        return bool(ready) or decoded > 0
 
     def known(self, app_id):
         """True once an icon path is mapped and decoded for this app id."""
-        return bool(self.sources.get(app_id)) and self.decoded.get(app_id) is not None
+        return self.decoded.get(app_id) is not None
 
     def sprite(self, app_id, size, bg):
         """A cached tuple of `size` RGBA rows, already flattened over `bg`."""
@@ -97,7 +143,7 @@ class IconStore:
         cached = self.sprites.get(key)
         if cached is not None:
             return cached or None
-        icon = self._decode(app_id)
+        icon = self.decoded.get(app_id)
         if icon is None:
             self.sprites[key] = ()
             return None
