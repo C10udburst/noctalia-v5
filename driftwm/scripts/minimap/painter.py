@@ -3,7 +3,7 @@
 Layout of an image, back to front: gridded background (brighter inside the
 viewport the user is looking at, dimmer outside), the origin axes, window
 rectangles with their app icon centred inside, bookmark diamonds, the dashed
-viewport frame with corner brackets, and the pointer's aim crosshair.
+viewport frame with corner brackets.
 
 No text anywhere: at minimap scale icons and geometry read better, and it keeps
 the companion free of any font or imaging dependency.
@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import time
 
 from .canvas import Canvas
 from .icons import IconStore
@@ -40,46 +39,38 @@ class Painter:
         self.view = None
         self.animating = False
         self.input_mtime = 0
-        self.hover = None
-        self.hover_at = 0.0
         self.dragging = False
         self.rev = 0
 
     # ── panel input ───────────────────────────────────────────────────────
     def refresh_input(self):
-        """Pick up hover/drag/frame size; True when a repaint is due."""
-        changed = False
+        """Pick up the drag flag and the requested frame size.
+
+        True only when something *painted* changed. The drag flag alone freezes
+        view easing, so re-reading it must not buy a repaint - otherwise every
+        input rewrite from the panel would push an identical frame.
+        """
         path = self.args.input
-        if path:
-            try:
-                stamp = os.stat(path).st_mtime_ns
-            except OSError:
-                stamp = 0
-            if stamp and stamp != self.input_mtime:
-                self.input_mtime = stamp
-                try:
-                    with open(path, "r", encoding="utf-8") as handle:
-                        data = json.load(handle)
-                except (OSError, ValueError):
-                    data = {}
-                hover = data.get("hover") if isinstance(data, dict) else None
-                if isinstance(hover, (list, tuple)) and len(hover) >= 2:
-                    try:
-                        self.hover = (clamp(float(hover[0]), 0.0, 1.0),
-                                      clamp(float(hover[1]), 0.0, 1.0))
-                        self.hover_at = time.monotonic()
-                    except (TypeError, ValueError):
-                        self.hover = None
-                else:
-                    self.hover = None
-                self.dragging = bool(data.get("dragging"))
-                self.apply_frame_size(data.get("frame") if isinstance(data, dict) else None)
-                changed = True
-        # The protocol has no pointer-leave callback, so let a stale marker fade.
-        if self.hover is not None and time.monotonic() - self.hover_at > 1.5:
-            self.hover = None
-            changed = True
-        return changed
+        if not path:
+            return False
+        try:
+            stamp = os.stat(path).st_mtime_ns
+        except OSError:
+            return False
+        if not stamp or stamp == self.input_mtime:
+            return False
+        self.input_mtime = stamp
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        self.dragging = bool(data.get("dragging"))
+        before = (self.w, self.h)
+        self.apply_frame_size(data.get("frame"))
+        return (self.w, self.h) != before
 
     def apply_frame_size(self, frame):
         if not isinstance(frame, (list, tuple)) or len(frame) < 2:
@@ -182,11 +173,6 @@ class Painter:
 
         if cam_on_screen:
             self._paint_viewport(canvas, vx0, vy0, vx1, vy1, pix, ui)
-
-        if self.hover is not None:
-            aim = rgba32(colors["primary_soft"])
-            canvas.crosshair(int(round(self.hover[0] * width)),
-                             int(round(self.hover[1] * height)), 9 * ui, aim, ui)
 
         return bytes(canvas.px), {
             "left": frame.left, "right": frame.right,

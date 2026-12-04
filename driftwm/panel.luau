@@ -40,14 +40,12 @@ local state = {
     camX = 0,
     camY = 0,
     windows = {},
-    bookmarks = {},
     view = { left = -1000, right = 1000, top = 600, bottom = -600 },
     viewRev = -1,
     signature = "",
     iconCache = {},
     iconsDirty = false,
     drag = nil,
-    hover = nil,
     paletteJson = "",
 }
 
@@ -79,11 +77,14 @@ local function writePaletteIfNeeded()
     writeFileAtomic(PALETTE, encoded)
 end
 
+-- Only what the painter cannot learn elsewhere: the frame it is asked to produce
+-- and whether the pointer is holding the canvas. Pointer motion is deliberately
+-- not forwarded - nothing in the image follows it, and writing a file per motion
+-- event is pure cost.
 local function writeInput()
     local payload = {
         frame = { FRAME_W, FRAME_H },
         dragging = state.drag and true or false,
-        hover = state.hover,
     }
     writeFileAtomic(INPUT, noctalia.json.encode(payload))
 end
@@ -180,7 +181,6 @@ local function readView()
     state.zoom = tonumber(data.zoom) or state.zoom
     state.alive = data.alive == true
     state.windows = (type(data.windows) == "table") and data.windows or {}
-    state.bookmarks = (type(data.bookmarks) == "table") and data.bookmarks or {}
     return true
 end
 
@@ -217,9 +217,6 @@ local function signature()
             tostring(w.id), tostring(w.app_id), w.x or 0, w.y or 0, w.w or 0, w.h or 0,
             tostring(w.focused), tostring(w.suspended)))
     end
-    for name in pairs(state.bookmarks) do
-        table.insert(parts, "b:" .. tostring(name))
-    end
     return table.concat(parts, "|")
 end
 
@@ -227,14 +224,6 @@ end
 
 local function goTo(x, y)
     driftwm.execCamera(x, y)
-end
-
-local function focusWindow(id, appId)
-    if id and id > 0 then
-        noctalia.runAsync({ "driftwm", "msg", "focus", "--id", tostring(math.floor(id)) })
-    elseif appId and appId ~= "" then
-        noctalia.runAsync({ "driftwm", "msg", "focus", tostring(appId) })
-    end
 end
 
 -- World point under a normalised frame position (0,0 is the frame's top-left and
@@ -259,11 +248,6 @@ function onMapDown(nx, ny)
             top = state.view.top, bottom = state.view.bottom,
         },
     }
-    writeInput()
-end
-
-function onMapMove(nx, ny)
-    state.hover = { tonumber(nx) or 0, tonumber(ny) or 0 }
     writeInput()
 end
 
@@ -357,10 +341,15 @@ local function headerRow()
                 text = string.format("(%d, %d)", math.floor(state.camX), math.floor(state.camY)),
                 fontSize = 12, color = "on_surface_variant",
             }),
+            -- The only status the panel carries: a triangle when the frame source
+            -- itself is missing (python3 gone, or it is still starting), wifi-off
+            -- when driftwm is not answering. No footer line to read.
             ui.glyph({
-                name = state.alive and "wifi" or "wifi-off",
+                name = (not state.companionUp) and "alert-triangle"
+                    or (state.alive and "wifi" or "wifi-off"),
                 size = 15,
-                color = state.alive and "on_surface_variant" or "error",
+                color = (state.companionUp and state.alive)
+                    and "on_surface_variant" or "error",
             }),
         }),
     })
@@ -379,122 +368,29 @@ local function toolbarRow()
     })
 end
 
-local function mapColumn()
-    local hint = "click to jump · drag to pan · scroll to zoom · right-click fits"
-    if not state.companionUp then
-        hint = "starting the map stream (needs python3)…"
-    elseif not state.alive then
-        hint = "driftwm is not answering - waiting for state"
-    end
-    return ui.column({ width = MAP_W, gap = 6 }, {
-        ui.pixelStream({
-            key = "map",
-            path = SOCK,
-            width = MAP_W,
-            height = MAP_H,
-            radius = 10,
-            onPointerDown = onMapDown,
-            onPointerMove = onMapMove,
-            onPointerUp = onMapUp,
-            onPointerCancel = onMapCancel,
-            onRightClick = onMapRightClick,
-            onMiddleClick = onMapMiddleClick,
-            onScroll = onMapScroll,
-        }),
-        ui.label({ text = hint, fontSize = 10, color = "on_surface_variant" }),
+-- The map is the whole panel: one stream surface sized to the frame the
+-- companion paints, with nothing competing with it.
+local function mapStream()
+    return ui.pixelStream({
+        key = "map",
+        path = SOCK,
+        width = MAP_W,
+        height = MAP_H,
+        radius = 10,
+        onPointerDown = onMapDown,
+        onPointerUp = onMapUp,
+        onPointerCancel = onMapCancel,
+        onRightClick = onMapRightClick,
+        onMiddleClick = onMapMiddleClick,
+        onScroll = onMapScroll,
     })
-end
-
-local function bookmarkRows()
-    local names = {}
-    for name in pairs(state.bookmarks) do
-        table.insert(names, tostring(name))
-    end
-    if #names == 0 then return nil end
-    table.sort(names)
-
-    local chips = {}
-    for index, name in ipairs(names) do
-        if index <= 10 then
-            local position = state.bookmarks[name]
-            table.insert(chips, ui.button({
-                key = "bm-" .. name,
-                text = name,
-                glyph = "bookmark",
-                glyphSize = 12,
-                fontSize = 11,
-                variant = "outline",
-                controlSize = "sm",
-                tooltip = position and string.format("(%d, %d)",
-                    math.floor(tonumber(position[1]) or 0),
-                    math.floor(tonumber(position[2]) or 0)) or name,
-                onClick = function()
-                    if position then
-                        goTo(tonumber(position[1]) or 0, tonumber(position[2]) or 0)
-                    end
-                end,
-            }))
-        end
-    end
-    return ui.column({ gap = 4 }, {
-        ui.label({ text = "BOOKMARKS", fontSize = 10, fontWeight = "bold", color = "on_surface_variant" }),
-        ui.row({ gap = 4, align = "center" }, chips),
-    })
-end
-
-local function windowRows()
-    local rows = {}
-    for _, w in ipairs(state.windows) do
-        local title = (w.title and w.title ~= "") and w.title or ""
-        local appId = tostring(w.app_id or "")
-        local tooltip = appId
-        if title ~= "" then tooltip = tooltip .. "\n" .. title end
-        tooltip = string.format("%s\n(%d, %d) %dx%d", tooltip, w.x or 0, w.y or 0, w.w or 0, w.h or 0)
-        if w.suspended then tooltip = tooltip .. "\nsuspended" end
-        table.insert(rows, ui.button({
-            key = "win-" .. tostring(w.id),
-            text = (title ~= "") and title or appId,
-            glyph = w.focused and "circle-filled" or "circle",
-            glyphSize = 12,
-            fontSize = 11,
-            variant = w.focused and "primary" or "ghost",
-            controlSize = "sm",
-            tooltip = tooltip,
-            onClick = function() focusWindow(tonumber(w.id), appId) end,
-        }))
-        if #rows >= 40 then break end
-    end
-    if #rows == 0 then
-        table.insert(rows, ui.label({
-            text = "no windows on the canvas",
-            fontSize = 11, color = "on_surface_variant",
-        }))
-    end
-    return rows
-end
-
-local function sideColumn()
-    local children = {}
-    local bookmarks = bookmarkRows()
-    if bookmarks then
-        table.insert(children, bookmarks)
-    end
-    table.insert(children, ui.label({
-        text = string.format("WINDOWS (%d)", #state.windows),
-        fontSize = 10, fontWeight = "bold", color = "on_surface_variant",
-    }))
-    table.insert(children, ui.scroll({ flexGrow = 1, gap = 2, stickToBottom = false }, windowRows()))
-    return ui.column({ flexGrow = 1, gap = 8 }, children)
 end
 
 local function buildTree()
     return ui.column({ gap = 8, padding = 12 }, {
         headerRow(),
         toolbarRow(),
-        ui.row({ gap = 8, align = "start", flexGrow = 1 }, {
-            mapColumn(),
-            sideColumn(),
-        }),
+        mapStream(),
     })
 end
 
@@ -524,14 +420,12 @@ end
 function onClose()
     state.open = false
     state.drag = nil
-    state.hover = nil
     writeInput()
     stopCompanion()
 end
 
 function onExit()
     state.drag = nil
-    state.hover = nil
     stopCompanion()
 end
 

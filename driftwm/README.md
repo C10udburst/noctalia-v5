@@ -18,7 +18,7 @@ driftwm/
     ├── minimap_stream.py       companion entry point (CLI, lifecycle, --dump)
     └── minimap/                the frame source, stdlib only
         ├── units.py            colours, grid steps, atomic JSON publish
-        ├── canvas.py           RGBA surface: spans, rounded rects, diamonds, crosshair
+        ├── canvas.py           RGBA surface: spans, rounded rects, dashed rects, diamonds
         ├── png.py              stdlib PNG reader
         ├── icons.py            icon decoding and pre-composited sprites
         ├── palette.py          theme roles pushed by the panel
@@ -39,7 +39,11 @@ zoom, window list, bookmark chips, hints) is real Noctalia UI next to the map.
   flat when suspended;
 - the app icon centred in each window — **one consistent size for every window**, scaled down only when the
   rectangle cannot hold it, and replaced by a title-bar divider when the window is too small for either;
-- bookmark diamonds, the dashed viewport frame with corner brackets, and a crosshair where the pointer is.
+- bookmark diamonds and the dashed viewport frame with corner brackets.
+
+There is no pointer marker in the image. Drawing one meant forwarding every motion event through a file write
+and repainting a crosshair on top of the map, which is a lot of ceremony to say "the cursor is here" — the
+real cursor already does that.
 
 ## The view always contains everything
 
@@ -60,8 +64,9 @@ The companion is event-driven end to end:
 - A signature change pokes a self-pipe; the frame loop wakes and paints. Nothing changed and no view
   animation is running? The loop sleeps through its whole 1 s timeout: measured against a compositor
   re-announcing the same state at 60 Hz, 3 seconds with a connected client cost 20 ms of CPU and 0 frames.
-- Pointer hover, drag state and theme changes arrive by file mtime; icon decodes are budgeted to a couple per
-  loop, so a new app appearing never stalls a repaint.
+- Theme changes arrive by file mtime; icon decodes are budgeted to a couple per loop, so a new app appearing
+  never stalls a repaint. `input.json` carries only the frame size and whether the pointer is holding the
+  canvas, and re-reading it is deliberately *not* a reason to paint: an identical frame is never pushed.
 - Repaints are capped at 30 fps. A pan makes DriftWM emit a snapshot per rendered frame, and painting a
   1160x840 frame costs ~12 ms — uncapped that is a core spent on a small overview. Measured while faking a
   60 Hz pan: 23 fps of frames, 28% of one core; with a static canvas, 0 frames and ~7 ms/s.
@@ -73,6 +78,11 @@ The companion is event-driven end to end:
 
 ## Interaction
 
+The panel is the top bar and the map: header (zoom, camera, status glyph), toolbar, stream surface. No hint
+line under the map, no window or bookmark list beside it — the bookmarks are on the map as diamonds and
+clicking near them jumps there. Status lives in the header glyph: a triangle when the frame source itself is
+missing, `wifi-off` when DriftWM is not answering.
+
 | On the map | Action |
 | --- | --- |
 | Click | `driftwm msg camera X Y` at the point you aimed at |
@@ -81,15 +91,14 @@ The companion is event-driven end to end:
 | Right click | `zoom-to-fit` |
 | Middle click | `zoom-reset` |
 | Toolbar | zoom out / 1.0 / zoom in / fit / jump to origin / restart the stream |
-| Bookmark chip | jump the camera to that bookmark |
-| Window row | `driftwm msg focus --id N` |
 
 The companion publishes the exact transform it is drawing with (`view.json`), and the panel reads it before
 mapping a click, so aiming stays correct while the view eases and needs no duplicated math.
 
 ## Requirements
 
-- Noctalia with `plugin_api = 40` (the `ui.pixelStream` entry).
+- Noctalia with `plugin_api = 42` — `ui.pixelStream` is 40 and `height = "content"` is 42, both shipped in
+  v5.4.0, so this costs no compatibility.
 - `driftwm` on `PATH` (state, subscribe, camera, actions, bookmarks).
 - `python3` ≥ 3.9 on `PATH`. The companion is standard library only — no Pillow, no NumPy, no pip installs.
 
@@ -102,7 +111,7 @@ both sides asynchronous and restart-safe:
 | --- | --- | --- |
 | `minimap.sock` | companion → shell | `SOCK_SEQPACKET`: `HELLO`/`REQUEST` in, `BUFFER`/`FRAME` out |
 | `palette.json` | panel → companion | theme roles; reloaded by mtime, so theme switches repaint |
-| `input.json` | panel → companion | frame size, `dragging`, normalised `hover` position |
+| `input.json` | panel → companion | frame size and whether the pointer is dragging the canvas |
 | `icons.json` | panel → companion | `app_id` → icon file, resolved with `noctalia.appIconPath` |
 | `view.json` | companion → panel | world transform plus the window and bookmark inventory |
 | `minimap.pid`, `minimap.alive` | companion | pidfile and a heartbeat the panel uses to spot a dead companion |
@@ -135,9 +144,15 @@ Writes one raw RGBA8888 frame and a `view.json` next to it, including a `contain
 ```toml
 id = "cloudburst/driftwm"
 name = "DriftWM Minimap"
-version = "2.0.0"
-plugin_api = 40
+version = "2.1.0"
+plugin_api = 42
 dependencies = ["driftwm", "python3"]
+
+[[panel]]
+id = "minimap"
+width = 604          # 580 map + padding
+height = "content"   # no dead space under the map
+max_height = 520
 ```
 
 ## Known limits

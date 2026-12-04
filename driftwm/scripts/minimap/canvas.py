@@ -91,13 +91,6 @@ class Canvas:
                 self.hspan(row, x1 - thickness, x1, pix)
             y = end + gap
 
-    def crosshair(self, cx, cy, arm, pix, gap=3):
-        self.hspan(cy, cx - arm, cx - gap, pix)
-        self.hspan(cy, cx + gap, cx + arm, pix)
-        for y in range(max(0, cy - arm), min(self.h, cy + arm + 1)):
-            if abs(y - cy) > gap:
-                self.hspan(y, cx, cx + 1, pix)
-
     def diamond(self, cx, cy, radius, pix):
         for offset in range(-radius, radius + 1):
             inset = radius - abs(offset)

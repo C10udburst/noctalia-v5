@@ -34,7 +34,6 @@ F_SEAL_SHRINK = 0x0002
 
 MIN_FRAME_GAP = 0.033  # 30 fps ceiling: an overview map gains nothing above it
 EASE_TICK = 0.03  # view animation is running
-BUSY_TICK = 0.2  # something time-based is pending (a fading hover marker)
 IDLE_TICK = 1.0  # nothing to do: heartbeat, ownership and idle-exit checks
 HEARTBEAT_EVERY = 1.0
 OWNERSHIP_EVERY = 1.0
@@ -114,9 +113,6 @@ class Stream:
             return max(0.0, MIN_FRAME_GAP - (now - self.last_frame_at))
         if self.painter.animating:
             return EASE_TICK
-        if self.painter.hover is not None:
-            remaining = self.painter.hover_at + 1.5 - now
-            return BUSY_TICK if remaining > 0 else IDLE_TICK
         return IDLE_TICK
 
     # ── buffers ───────────────────────────────────────────────────────────

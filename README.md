@@ -29,22 +29,25 @@ realtime and cannot go stale behind an image cache.
 ### Features
 
 - **Live map, no SVG**: frames are painted into sealed memfds and handed to Noctalia over a `SOCK_SEQPACKET`
-  companion socket (`plugin_api = 40`). Grid, origin axes, dashed viewport with corner brackets, bookmark
-  diamonds and a pointer crosshair — icons and geometry only, no text baked into the image.
+  companion socket (`plugin_api = 42`). Grid, origin axes, dashed viewport with corner brackets and bookmark
+  diamonds — icons and geometry only, no text and no pointer marker baked into the image.
+- **Nothing around the map**: the panel is a header (zoom, camera, status), a toolbar, and the stream surface
+  sized to its content.
 - **Always shows everything**: the painted region is held to contain every window and bookmark on every frame,
   so a window opening far away appears at once instead of being scrolled into.
 - **App icons in the windows**, resolved by the shell and composited by the companion at one consistent size,
   scaled down only when a window's rectangle cannot hold it.
 - **Redraws only on change**: subscribes to `driftwm msg --json subscribe`, diffs snapshots by signature and
   repaints when something actually moved; a static canvas with a connected client measured 20 ms of CPU over
-  3 seconds and sent no frames. Falls back to the throttled state file without subscribe.
+  3 seconds and sent no frames, and pointer motion is not forwarded at all. Falls back to the throttled state
+  file without subscribe.
 - **Click the map to move**: click aims the camera, drag grabs the canvas, scroll zooms, right-click fits,
   middle-click resets zoom — all mapped through the transform the companion is actually drawing with.
 - **Clickable bar widget**: live zoom (`0.85x`) and camera coordinates `(X, Y)`; auto-hides while DriftWM is
   unreachable and reappears when it answers. Left click toggles the panel, right click fits, middle click
   resets zoom, scroll zooms in and out.
-- **Panel chrome is real UI**: zoom and origin buttons, bookmark chips and a window list that focuses on click
-  — Noctalia widgets and text, not pixels inside the map.
+- **Top bar only**: zoom, camera and status in the header, zoom/fit/origin/restart buttons below it — no hint
+  footer, no window list competing with the map.
 
 ---
 
