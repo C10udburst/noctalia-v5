@@ -18,7 +18,9 @@ A collection of native **Noctalia (v5+)** plugins designed for the Noctalia desk
 
 ## DriftWM Minimap
 
-A clickable bar widget and an interactive Declarative UI Minimap panel for the **DriftWM** infinite canvas Wayland compositor.
+A clickable bar widget plus a panel whose map is a live [`ui.pixelStream`](driftwm/) for the **DriftWM**
+infinite canvas: a stdlib-Python companion paints RGBA frames and the shell displays them, so the map is
+realtime and cannot go stale behind an image cache.
 
 <div align="center">
 <img width="687" height="552" alt="image" src="https://github.com/user-attachments/assets/6b488911-1979-42e6-b66e-863763ff15b5" />
@@ -26,20 +28,23 @@ A clickable bar widget and an interactive Declarative UI Minimap panel for the *
 
 ### Features
 
-- **Clickable Bar Widget**:
-  - Displays real-time zoom level in `0.8x`, `1.0x`, `1.5x` format.
-  - Displays current monitor camera coordinates `(X, Y)`.
-  - **Auto-hides** and stays out of the bar whenever the DriftWM IPC cannot be reached; reappears once DriftWM responds.
-- **Mouse & Gesture Actions on Bar Widget**:
-  - **Left Click**: Toggles the Minimap Panel.
-  - **Right Click**: Triggers `zoom-to-fit`.
-  - **Scroll Up**: Triggers `zoom-in`.
-  - **Scroll Down**: Triggers `zoom-out`.
-- **Declarative UI Minimap Panel**:
-  - Pop-up panel built with Noctalia's retained `ui.*` declarative UI engine.
-  - Live Viewport Frame indicator displaying current camera position and scale.
-  - Window list with app titles, coordinates, dimensions, and active focus status.
-  - Interactive quick controls: Zoom In (`+`), Zoom Out (`-`), Zoom to Fit, Zoom Reset (`1.0x`), and Jump to Origin `(0, 0)`.
+- **Live map, no SVG**: frames are painted into sealed memfds and handed to Noctalia over a `SOCK_SEQPACKET`
+  companion socket (`plugin_api = 40`). Grid, origin axes, dashed viewport with corner brackets, bookmark
+  diamonds and a pointer crosshair — icons and geometry only, no text baked into the image.
+- **Always shows everything**: the painted region is held to contain every window and bookmark on every frame,
+  so a window opening far away appears at once instead of being scrolled into.
+- **App icons in the windows**, resolved by the shell and composited by the companion at one consistent size,
+  scaled down only when a window's rectangle cannot hold it.
+- **Redraws only on change**: subscribes to `driftwm msg --json subscribe`, diffs snapshots by signature and
+  repaints when something actually moved; a static canvas with a connected client measured 20 ms of CPU over
+  3 seconds and sent no frames. Falls back to the throttled state file without subscribe.
+- **Click the map to move**: click aims the camera, drag grabs the canvas, scroll zooms, right-click fits,
+  middle-click resets zoom — all mapped through the transform the companion is actually drawing with.
+- **Clickable bar widget**: live zoom (`0.85x`) and camera coordinates `(X, Y)`; auto-hides while DriftWM is
+  unreachable and reappears when it answers. Left click toggles the panel, right click fits, middle click
+  resets zoom, scroll zooms in and out.
+- **Panel chrome is real UI**: zoom and origin buttons, bookmark chips and a window list that focuses on click
+  — Noctalia widgets and text, not pixels inside the map.
 
 ---
 

@@ -8,8 +8,17 @@ function M.execAction(action, ...)
     noctalia.runAsync(cmd)
 end
 
+-- Pan the viewport to a canvas point (Y-up, animated by driftwm itself).
+function M.execCamera(x, y)
+    noctalia.runAsync({
+        "driftwm", "msg", "camera",
+        string.format("%.2f", tonumber(x) or 0),
+        string.format("%.2f", tonumber(y) or 0),
+    })
+end
+
 function M.goToOrigin()
-    noctalia.runAsync({"sh", "-c", "driftwm msg bookmark minimap 0 0 && driftwm msg action go-to-bookmark minimap"})
+    M.execCamera(0, 0)
 end
 
 function M.parseStateFile(raw)
