@@ -12,17 +12,23 @@ import os
 import select
 import subprocess
 import time
+from collections import namedtuple
+
+# One output's camera on the canvas: what the user sees on that monitor. DriftWM
+# keeps a camera and a zoom per output, so the map paints one viewport each.
+Viewport = namedtuple("Viewport", "name cam_x cam_y zoom out_w out_h active")
 
 class Snapshot:
     """Immutable compositor snapshot; swapped wholesale between threads."""
 
     __slots__ = (
         "cam_x", "cam_y", "zoom", "out_w", "out_h", "windows",
-        "bookmarks", "alive", "source", "stamp",
+        "bookmarks", "alive", "source", "stamp", "viewports",
     )
 
     def __init__(self, cam_x=0.0, cam_y=0.0, zoom=1.0, out_w=1920.0, out_h=1080.0,
-                 windows=(), bookmarks=None, alive=False, source="startup", stamp=0.0):
+                 windows=(), bookmarks=None, alive=False, source="startup", stamp=0.0,
+                 viewports=()):
         self.cam_x = cam_x
         self.cam_y = cam_y
         self.zoom = zoom
@@ -33,9 +39,13 @@ class Snapshot:
         self.alive = alive
         self.source = source
         self.stamp = stamp
+        self.viewports = tuple(viewports)
 
     def signature(self):
         parts = [self.cam_x, self.cam_y, self.zoom, self.out_w, self.out_h, len(self.windows)]
+        for viewport in self.viewports:
+            parts.extend((viewport.name, viewport.cam_x, viewport.cam_y, viewport.zoom,
+                          viewport.out_w, viewport.out_h, int(viewport.active)))
         for window in self.windows:
             parts.extend(window[:9])
         parts.extend(sorted(self.bookmarks.items()))
@@ -77,6 +87,35 @@ def pick_output(outputs):
     return None
 
 
+def viewports_from_state_dict(data):
+    """Every output's camera, so the map paints all of them, not just the active."""
+    viewports = []
+    for entry in data.get("outputs") or ():
+        if not isinstance(entry, dict):
+            continue
+        camera = entry.get("camera")
+        if not isinstance(camera, (list, tuple)) or len(camera) < 2:
+            continue
+        size = entry.get("size")
+        out_w, out_h = 1920.0, 1080.0
+        if isinstance(size, (list, tuple)) and len(size) >= 2:
+            try:
+                out_w, out_h = float(size[0]), float(size[1])
+            except (TypeError, ValueError):
+                pass
+        try:
+            zoom = max(0.05, float(entry.get("zoom") or 1.0))
+        except (TypeError, ValueError):
+            zoom = 1.0
+        try:
+            viewports.append(Viewport(str(entry.get("name") or ""),
+                                      float(camera[0]), float(camera[1]),
+                                      zoom, out_w, out_h, bool(entry.get("active"))))
+        except (TypeError, ValueError):
+            continue
+    return tuple(viewports)
+
+
 def snapshot_from_state_dict(data, previous=None):
     """Build a Snapshot from DriftWM's `state` reply payload."""
     camera = data.get("camera") or [0.0, 0.0]
@@ -89,17 +128,26 @@ def snapshot_from_state_dict(data, previous=None):
             out_w, out_h = float(size[0]), float(size[1])
         camera = output.get("camera") or camera
         zoom = float(output.get("zoom") or zoom)
+    viewports = viewports_from_state_dict(data)
+    if not viewports:
+        viewports = (Viewport("", float(camera[0]), float(camera[1]),
+                              max(0.05, zoom), out_w, out_h, True),)
     return Snapshot(
         cam_x=float(camera[0]), cam_y=float(camera[1]), zoom=max(0.05, zoom),
         out_w=out_w, out_h=out_h,
         windows=normalize_windows(data.get("windows")),
         bookmarks=previous.bookmarks if previous else {},
         alive=True, source="subscribe", stamp=time.time(),
+        viewports=viewports,
     )
 
 
-def snapshot_from_state_file(raw, previous=None):
-    """Build a Snapshot from the throttled $XDG_RUNTIME_DIR/driftwm/state file."""
+def snapshot_from_state_file(raw, previous=None, sizes=None):
+    """Build a Snapshot from the throttled $XDG_RUNTIME_DIR/driftwm/state file.
+
+    The file lists every output's camera but carries no output sizes, so
+    `sizes` (name -> (w, h), learned from a one-shot state query) fills them in;
+    an unknown output falls back to the last size we saw."""
     cam_x = cam_y = 0.0
     zoom = 1.0
     windows = ()
@@ -125,6 +173,9 @@ def snapshot_from_state_file(raw, previous=None):
                     per_output.setdefault(name, {})[prop] = float(value)
         except (TypeError, ValueError, json.JSONDecodeError):
             continue
+    # The top-level camera/zoom belongs to the active output; keep them to match
+    # against before the preferred-output override replaces the scalars.
+    top_x, top_y = cam_x, cam_y
     if per_output:
         preferred = per_output.get(os.environ.get("DRIFTWM_OUTPUT") or "")
         best = preferred or next(iter(per_output.values()))
@@ -133,10 +184,27 @@ def snapshot_from_state_file(raw, previous=None):
         zoom = best.get("zoom", zoom)
     # The state file carries no output size, so keep the last one we learned.
     out_w, out_h = (previous.out_w, previous.out_h) if previous else (1920.0, 1080.0)
+    viewports = []
+    for name, props in sorted(per_output.items()):
+        size = (sizes or {}).get(name) or (out_w, out_h)
+        # The top-level camera/zoom is the active output's; match it to flag which.
+        # The file rounds those top-level values to integers, hence the 1.0 slack.
+        active = (abs(props.get("camera_x", top_x) - top_x) < 1.0
+                  and abs(props.get("camera_y", top_y) - top_y) < 1.0)
+        try:
+            viewports.append(Viewport(name, float(props.get("camera_x", cam_x)),
+                                      float(props.get("camera_y", cam_y)),
+                                      max(0.05, float(props.get("zoom", zoom))),
+                                      float(size[0]), float(size[1]), active))
+        except (TypeError, ValueError):
+            continue
+    if not viewports:
+        viewports = (Viewport("", cam_x, cam_y, max(0.05, zoom), out_w, out_h, True),)
     return Snapshot(
         cam_x=cam_x, cam_y=cam_y, zoom=max(0.05, zoom), out_w=out_w, out_h=out_h,
         windows=windows, bookmarks=previous.bookmarks if previous else {},
         alive=True, source="state-file", stamp=time.time(),
+        viewports=tuple(viewports),
     )
 
 
@@ -170,6 +238,7 @@ class StateStore:
         self._sub = None
         self._done = []
         self._file_mtime = 0.0
+        self._sizes = {}  # output name -> (w, h), for the state-file fallback
 
     # ── publishing ────────────────────────────────────────────────────────
     def publish(self, snap):
@@ -247,9 +316,36 @@ class StateStore:
         except OSError:
             return
         try:
-            self.publish(snapshot_from_state_file(raw, self.snapshot))
+            self.publish(snapshot_from_state_file(raw, self.snapshot, self._sizes))
         except Exception:  # a half-written file must not kill the reader
             pass
+
+    def _refresh_sizes(self):
+        """Output sizes for the state-file path, which carries none.
+
+        One-shot and cheap: a full `state` reply is parsed only for its outputs,
+        and the bookmarks poll already proves a subprocess per few seconds is fine.
+        """
+        try:
+            res = subprocess.run(
+                ["driftwm", "msg", "--json", "state"],
+                capture_output=True, text=True, timeout=1.5, stdin=subprocess.DEVNULL,
+            )
+            state = json.loads(res.stdout or "{}").get("Ok", {}).get("State", {})
+        except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+            return
+        if not isinstance(state, dict):
+            return
+        for entry in state.get("outputs") or ():
+            if not isinstance(entry, dict):
+                continue
+            name, size = entry.get("name"), entry.get("size")
+            if not isinstance(name, str) or not isinstance(size, (list, tuple)) or len(size) < 2:
+                continue
+            try:
+                self._sizes[name] = (float(size[0]), float(size[1]))
+            except (TypeError, ValueError):
+                continue
 
     def _refresh_bookmarks(self):
         """Bookmarks are not in the state stream, so poll them cheaply."""
@@ -277,12 +373,14 @@ class StateStore:
             cam_x=old.cam_x, cam_y=old.cam_y, zoom=old.zoom,
             out_w=old.out_w, out_h=old.out_h, windows=old.windows,
             bookmarks=clean, alive=old.alive, source=old.source, stamp=time.time(),
+            viewports=old.viewports,
         ))
 
     # ── reader thread ─────────────────────────────────────────────────────
     def run(self):
         """Stream subscribe events; fall back to the state file when absent."""
         self._start_sub()
+        self._refresh_sizes()
         buffer = bytearray()
         next_sub_try = time.monotonic()
         next_file_poll = 0.0
@@ -333,6 +431,8 @@ class StateStore:
             if now >= next_bookmarks:
                 next_bookmarks = now + self.BOOKMARKS_EVERY
                 self._refresh_bookmarks()
+                if self._sub is None:
+                    self._refresh_sizes()
 
     def _handle_event(self, line):
         if not line.strip():
@@ -365,6 +465,11 @@ def snapshot_payload(snap, rect, pid):
         "camera": [snap.cam_x, snap.cam_y],
         "zoom": snap.zoom,
         "output": [snap.out_w, snap.out_h],
+        "viewports": [
+            {"name": vp.name, "x": vp.cam_x, "y": vp.cam_y, "zoom": vp.zoom,
+             "w": vp.out_w, "h": vp.out_h, "active": bool(vp.active)}
+            for vp in snap.viewports
+        ],
         "windows": windows,
         "bookmarks": {name: [pos[0], pos[1]] for name, pos in snap.bookmarks.items()},
         "alive": snap.alive,

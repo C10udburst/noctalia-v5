@@ -88,6 +88,18 @@ def camera_rect(cam_x, cam_y, zoom, out_w, out_h):
     return Rect(cam_x - half_w, cam_y - half_h, cam_x + half_w, cam_y + half_h)
 
 
+def viewport_rects(snapshot):
+    """One rect per output: DriftWM gives every monitor its own camera."""
+    rects = []
+    for viewport in getattr(snapshot, "viewports", ()) or ():
+        rects.append(camera_rect(viewport.cam_x, viewport.cam_y, viewport.zoom,
+                                 viewport.out_w, viewport.out_h))
+    if not rects:
+        rects.append(camera_rect(snapshot.cam_x, snapshot.cam_y, snapshot.zoom,
+                                 snapshot.out_w, snapshot.out_h))
+    return rects
+
+
 def pad(box, ratio=PAD_RATIO, minimum=MIN_PAD):
     if box is None:
         return None
@@ -140,13 +152,12 @@ def content_bounds(snapshot):
 
 
 def framing(snapshot, aspect):
-    """The frame we want: every window, plus the viewport the user is in."""
+    """The frame we want: every window, plus every output's viewport."""
     box = content_bounds(snapshot)
-    box = union(box, camera_rect(snapshot.cam_x, snapshot.cam_y, snapshot.zoom,
-                                 snapshot.out_w, snapshot.out_h))
+    for rect in viewport_rects(snapshot):
+        box = union(box, rect)
     if box is None:
-        box = camera_rect(snapshot.cam_x, snapshot.cam_y, snapshot.zoom,
-                          snapshot.out_w, snapshot.out_h)
+        box = viewport_rects(snapshot)[0]
     return fit_aspect(with_min_span(pad(box)), aspect)
 
 

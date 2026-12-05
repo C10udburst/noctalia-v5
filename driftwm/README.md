@@ -35,14 +35,16 @@ Geometry and icons only — no text anywhere in the image. At map scale icons re
 keeps the companion free of any font dependency. Everything the panel needs in words — camera, zoom, status —
 is real Noctalia UI next to the map.
 
-- gridded background, brighter inside the region you are looking at, with the origin axes as a fixed landmark;
+- gridded background, brighter inside **every output's viewport** - DriftWM keeps one camera per monitor, so a
+  two-monitor setup paints two viewport regions and more monitors paint more - with the origin axes as a fixed
+  landmark;
 - one rectangle per canvas window, dimmed when it falls outside your viewport, thick-bordered when focused,
   flat when suspended;
 - the app icon centred in each window — **one consistent size for every window**, scaled down only when the
   rectangle cannot hold it, and replaced by a title-bar divider when the window is too small for either;
 - icons in whatever the theme ships: PNG is decoded in-process, and an SVG (all of KDE, most of GNOME) goes
   through `raster.py` — one worker thread, one converter subprocess, one cached PNG per icon.
-- bookmark diamonds and the dashed viewport frame with corner brackets.
+- bookmark diamonds and a dashed viewport frame with corner brackets, one per output.
 
 There is no pointer marker in the image. Drawing one meant forwarding every motion event through a file write
 and repainting a crosshair on top of the map, which is a lot of ceremony to say "the cursor is here" — the
@@ -62,8 +64,9 @@ position maps to canvas coordinates linearly.
 The companion is event-driven end to end:
 
 - `driftwm msg --json subscribe` pushes a whole `StateInfo` snapshot per rendered frame while anything moves.
-  Snapshots are compared by signature (camera, zoom, window geometry, focus, bookmarks), so DriftWM
-  re-announcing identical state costs nothing.
+  Snapshots are compared by signature (every output's camera and zoom, window geometry, focus, bookmarks), so
+  DriftWM re-announcing identical state costs nothing. The state-file fallback carries no output sizes, so the
+  companion learns them from a one-shot `driftwm msg --json state` query.
 - A signature change pokes a self-pipe; the frame loop wakes and paints. Nothing changed and no view
   animation is running? The loop sleeps through its whole 1 s timeout: measured against a compositor
   re-announcing the same state at 60 Hz, 3 seconds with a connected client cost 20 ms of CPU and 0 frames.
@@ -158,7 +161,7 @@ Writes one raw RGBA8888 frame and a `view.json` next to it, including a `contain
 ```toml
 id = "cloudburst/driftwm"
 name = "DriftWM Minimap"
-version = "2.1.0"
+version = "2.3.0"
 plugin_api = 42
 dependencies = ["driftwm", "python3"]
 

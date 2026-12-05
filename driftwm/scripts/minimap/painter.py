@@ -1,9 +1,10 @@
 """Paint one minimap frame.
 
-Layout of an image, back to front: gridded background (brighter inside the
-viewport the user is looking at, dimmer outside), the origin axes, window
-rectangles with their app icon centred inside, bookmark diamonds, the dashed
-viewport frame with corner brackets.
+Layout of an image, back to front: gridded background (brighter inside every
+output's viewport, dimmer outside), the origin axes, window rectangles with
+their app icon centred inside, bookmark diamonds, and a dashed viewport frame
+with corner brackets per output - DriftWM keeps a camera per monitor, so a two-
+monitor setup paints two viewports.
 
 No text anywhere: at minimap scale icons and geometry read better, and it keeps
 the companion free of any font dependency.
@@ -149,14 +150,18 @@ class Painter:
             return (frame.top - wy) * height / frame.height
 
         canvas = Canvas(width, height)
-        cam = view_lib.camera_rect(snap.cam_x, snap.cam_y, snap.zoom, snap.out_w, snap.out_h)
-        vx0 = int(math.floor(x_of(cam.left)))
-        vx1 = int(math.ceil(x_of(cam.right)))
-        vy0 = int(math.floor(y_of(cam.top)))
-        vy1 = int(math.ceil(y_of(cam.bottom)))
-        cam_on_screen = vx1 > 0 and vy1 > 0 and vx0 < width and vy0 < height
+        # One screen-space box per output viewport, kept only while it touches
+        # the canvas; overlapping viewports simply paint over each other.
+        boxes = []
+        for cam in view_lib.viewport_rects(snap):
+            vx0 = int(math.floor(x_of(cam.left)))
+            vx1 = int(math.ceil(x_of(cam.right)))
+            vy0 = int(math.floor(y_of(cam.top)))
+            vy1 = int(math.ceil(y_of(cam.bottom)))
+            if vx1 > 0 and vy1 > 0 and vx0 < width and vy0 < height:
+                boxes.append((vx0, vy0, vx1, vy1))
 
-        self._paint_background(canvas, frame, pix, colors, vx0, vx1, vy0, vy1, ui)
+        self._paint_background(canvas, frame, pix, colors, boxes, ui)
 
         # Origin axes: the one fixed landmark on an infinite canvas.
         axis = rgba32(colors["axis"])
@@ -168,12 +173,15 @@ class Painter:
             canvas.hspan(origin_y, 0, width, axis)
 
         def in_viewport(x0, y0, x1, y1):
-            return not (x1 < vx0 or x0 > vx1 or y1 < vy0 or y0 > vy1)
+            for vx0, vy0, vx1, vy1 in boxes:
+                if not (x1 < vx0 or x0 > vx1 or y1 < vy0 or y0 > vy1):
+                    return True
+            return False
 
         self._paint_windows(canvas, snap, x_of, y_of, in_viewport, ui, pix, colors)
         self._paint_bookmarks(canvas, snap, pix, colors, in_viewport, ui)
 
-        if cam_on_screen:
+        for vx0, vy0, vx1, vy1 in boxes:
             self._paint_viewport(canvas, vx0, vy0, vx1, vy1, pix, ui)
 
         return bytes(canvas.px), {
@@ -183,12 +191,13 @@ class Painter:
         }
 
     # ── pieces ────────────────────────────────────────────────────────────
-    def _paint_background(self, canvas, frame, pix, colors, vx0, vx1, vy0, vy1, ui):
-        """Grid, drawn as two row templates so it costs bulk copies."""
+    def _paint_background(self, canvas, frame, pix, colors, boxes, ui):
+        """Grid in the dim style, then a brighter panel per output viewport."""
         width, height = canvas.w, canvas.h
         step = grid_step(frame.width, width, 40.0 * ui)
         row_out = bytearray(canvas.row_bytes(colors["bg"]))
         row_in = bytearray(canvas.row_bytes(colors["bg_view"]))
+        v_lines = []
         world_x = math.floor(frame.left / step) * step
         while world_x <= frame.right:
             px = int(round((world_x - frame.left) * width / frame.width))
@@ -196,30 +205,46 @@ class Painter:
                 offset = px * 4
                 row_out[offset:offset + 4] = pix["grid"]
                 row_in[offset:offset + 4] = pix["grid_view"]
+                v_lines.append(px)
             world_x += step
         canvas.px[:] = bytes(row_out) * height
 
-        inside = vx1 > vx0 and vy1 > vy0
-        seg_start, seg_end = max(0, vx0), min(width, vx1)
-        seg_len = (seg_end - seg_start) * 4
-        if inside and seg_len > 0:
-            bright = bytes(row_in[seg_start * 4:seg_end * 4])
-            for y in range(max(0, vy0), min(height, vy1)):
-                start = y * width * 4 + seg_start * 4
-                canvas.px[start:start + seg_len] = bright
+        line_out = canvas.row_bytes(colors["grid"])
+        line_in = canvas.row_bytes(colors["grid_view"])
+        h_lines = []
+        world_y = math.floor(frame.top / step) * step
+        while world_y >= frame.bottom:
+            py = int(round((frame.top - world_y) * height / frame.height))
+            if 0 <= py < height:
+                canvas.px[py * width * 4:(py + 1) * width * 4] = line_out
+                h_lines.append(py)
+            world_y -= step
 
-        if seg_len > 0:
-            line_out = canvas.row_bytes(colors["grid"])
-            line_in = canvas.row_bytes(colors["grid_view"])
-            world_y = math.floor(frame.top / step) * step
-            while world_y >= frame.bottom:
-                py = int(round((frame.top - world_y) * height / frame.height))
-                if 0 <= py < height:
-                    canvas.px[py * width * 4:(py + 1) * width * 4] = line_out
-                    if inside and vy0 <= py < vy1:
-                        start = py * width * 4 + seg_start * 4
-                        canvas.px[start:start + seg_len] = line_in[seg_start * 4:seg_end * 4]
-                world_y -= step
+        # Brighter fill plus the grid redrawn in the brighter stroke, so the
+        # pattern continues across each viewport. Overlaps just repaint the same
+        # pixels, which is exactly right where two monitors share a border.
+        for vx0, vy0, vx1, vy1 in boxes:
+            x0, x1 = max(0, vx0), min(width, vx1)
+            y0, y1 = max(0, vy0), min(height, vy1)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            seg_len = (x1 - x0) * 4
+            bright = bytes(row_in[x0 * 4:x1 * 4])
+            for y in range(y0, y1):
+                start = y * width * 4 + x0 * 4
+                canvas.px[start:start + seg_len] = bright
+            for px in v_lines:
+                if x0 <= px < x1:
+                    # One pixel column: per-row writes, since a bytearray slice
+                    # assignment of a different length would resize the buffer.
+                    col = line_in[px * 4:px * 4 + 4]
+                    for y in range(y0, y1):
+                        start = y * width * 4 + px * 4
+                        canvas.px[start:start + 4] = col
+            for py in h_lines:
+                if y0 <= py < y1:
+                    start = py * width * 4 + x0 * 4
+                    canvas.px[start:start + seg_len] = line_in[x0 * 4:x1 * 4]
 
     def _paint_windows(self, canvas, snap, x_of, y_of, in_viewport, ui, pix, colors):
         """Window rectangles with the app icon centred, focused one last."""

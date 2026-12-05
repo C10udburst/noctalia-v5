@@ -60,6 +60,7 @@ def parse_args(argv=None):
 def dump_frame(args):
     """Render one frame offline; handy for checking the painter without Noctalia."""
     store = StateStore(args)
+    store._refresh_sizes()  # noqa: SLF001 - state files carry no output sizes
     store._poll_state_file()  # noqa: SLF001 - deliberate one-shot read
     snap = store.snapshot
     painter = Painter(args)
@@ -83,6 +84,11 @@ def dump_frame(args):
         "view": rect,
         "camera": [snap.cam_x, snap.cam_y],
         "zoom": snap.zoom,
+        "viewports": [
+            {"name": vp.name, "x": vp.cam_x, "y": vp.cam_y, "zoom": vp.zoom,
+             "w": vp.out_w, "h": vp.out_h, "active": bool(vp.active)}
+            for vp in snap.viewports
+        ],
         "windows": len(snap.windows),
         "bookmarks": list(snap.bookmarks),
         "contains_every_window": contains_all(rect, snap),
