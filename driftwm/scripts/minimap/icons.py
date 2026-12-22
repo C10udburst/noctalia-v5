@@ -47,6 +47,11 @@ class IconStore:
         self.refresh()
 
     def refresh(self):
+        """Re-read icons.json; True when the mapping changed.
+
+        Incremental: an app id whose path is unchanged keeps its decode and
+        sprites, so the panel's per-batch rewrites never throw away work.
+        """
         if not self.path:
             return False
         try:
@@ -61,15 +66,23 @@ class IconStore:
                 data = json.load(handle)
         except (OSError, ValueError):
             return False
-        sources = {}
+        fresh = {}
         if isinstance(data, dict):
             for app_id, icon_path in data.items():
                 if isinstance(icon_path, str) and icon_path:
-                    sources[str(app_id)] = icon_path
-        self.sources = sources
-        self.decoded.clear()
-        self.sprites.clear()
-        self.rasterizing.clear()
+                    fresh[str(app_id)] = icon_path
+        if fresh == self.sources:
+            return False
+        for app_id in list(self.sources):
+            if self.sources[app_id] != fresh.get(app_id):
+                del self.sources[app_id]
+                self.decoded.pop(app_id, None)
+                self.rasterizing.discard(app_id)
+                for key in [key for key in self.sprites if key[0] == app_id]:
+                    del self.sprites[key]
+        for app_id, icon_path in fresh.items():
+            if app_id not in self.sources:
+                self.sources[app_id] = icon_path
         return True
 
     # ── decoding ──────────────────────────────────────────────────────────
@@ -94,10 +107,11 @@ class IconStore:
             return None
 
     def pump(self):
-        """Finish rasters that landed and decode a few pending icons.
+        """Re-read the icon map, finish landed rasters, decode pending icons.
 
         True when something new is drawable, so the frame loop knows to repaint.
         """
+        changed = self.refresh()
         ready = self.raster.take_ready()
         for source, png_path in ready:
             icon = self._decode_png(self._read(png_path)) if png_path else None
@@ -128,7 +142,7 @@ class IconStore:
             decoded += 1
             if decoded >= self.budget:
                 break
-        return bool(ready) or decoded > 0
+        return changed or bool(ready) or decoded > 0
 
     def known(self, app_id):
         """True once an icon path is mapped and decoded for this app id."""

@@ -19,6 +19,7 @@ import select
 import socket
 import struct
 import sys
+import threading
 import time
 
 from .state import snapshot_payload
@@ -35,6 +36,7 @@ F_SEAL_SHRINK = 0x0002
 MIN_FRAME_GAP = 0.033  # 30 fps ceiling: an overview map gains nothing above it
 EASE_TICK = 0.03  # view animation is running
 IDLE_TICK = 1.0  # nothing to do: heartbeat, ownership and idle-exit checks
+ICON_POLL = 0.15  # icons.json stat cadence: a fresh icon repaints within one poll
 HEARTBEAT_EVERY = 1.0
 OWNERSHIP_EVERY = 1.0
 
@@ -83,6 +85,34 @@ class Stream:
         self.last_heartbeat = 0.0
         self.last_ownership_check = 0.0
         self.published_key = None
+        # The panel rewrites icons.json as it resolves icons, and nothing else
+        # pokes the wake pipe when that happens: stat the file on a cadence so a
+        # fresh icon repaints within one poll instead of out the idle timeout.
+        self._icon_stamp = self._stat_icons()
+        self._icon_thread = None
+        if self.args.icons:
+            self._icon_thread = threading.Thread(target=self._watch_icons,
+                                                 name="driftwm-icon-watch", daemon=True)
+            self._icon_thread.start()
+
+    def _stat_icons(self):
+        try:
+            return os.stat(self.args.icons).st_mtime_ns
+        except OSError:
+            return None
+
+    def _watch_icons(self):
+        """Wake the frame loop whenever icons.json changes.
+
+        The panel writes the file atomically, so a changed mtime means a
+        complete file; the loop does the actual reading on its next pass.
+        """
+        while not self.stop:
+            stamp = self._stat_icons()
+            if stamp != self._icon_stamp:
+                self._icon_stamp = stamp
+                self.wake()
+            time.sleep(ICON_POLL)
 
     # ── wake-up plumbing ──────────────────────────────────────────────────
     def wake(self):
